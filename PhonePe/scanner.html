@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PhonePe QR Scanner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" xintegrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer" />
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #000;
+        }
+        .scanner-container {
+            max-width: 420px;
+            margin: auto;
+            min-height: 100vh;
+            box-shadow: 0 0 20px rgba(0,0,0,0.1);
+            background-color: #000;
+            color: white;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 50;
+        }
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .scanner-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .scan-box {
+            width: 70vw;
+            height: 70vw;
+            max-width: 280px;
+            max-height: 280px;
+            position: relative;
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            border-radius: 16px;
+        }
+        .corner {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            border: 5px solid #8B5CF6; /* purple-500 */
+        }
+        .top-left { top: -5px; left: -5px; border-right: none; border-bottom: none; border-top-left-radius: 12px; }
+        .top-right { top: -5px; right: -5px; border-left: none; border-bottom: none; border-top-right-radius: 12px; }
+        .bottom-left { bottom: -5px; left: -5px; border-right: none; border-top: none; border-bottom-left-radius: 12px; }
+        .bottom-right { bottom: -5px; right: -5px; border-left: none; border-top: none; border-bottom-right-radius: 12px; }
+        .message-box {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: white;
+            color: black;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            z-index: 100;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <!-- Scanner Page -->
+    <div id="scannerPage" class="scanner-container">
+        <video id="video" playsinline></video>
+        <canvas id="canvas" class="hidden"></canvas>
+        <div class="scanner-overlay">
+            <!-- Header -->
+            <header class="p-4 flex items-center justify-between text-white bg-black bg-opacity-50">
+                <button id="closeScannerBtn"><i class="fas fa-times text-2xl"></i></button>
+                <h1 class="text-lg font-semibold">Scan any QR</h1>
+                <button><i class="fas fa-question-circle text-2xl"></i></button>
+            </header>
+            <!-- Scan Area -->
+            <div class="flex-grow flex items-center justify-center">
+                <div class="scan-box">
+                    <div class="corner top-left"></div>
+                    <div class="corner top-right"></div>
+                    <div class="corner bottom-left"></div>
+                    <div class="corner bottom-right"></div>
+                </div>
+            </div>
+            <!-- Footer -->
+            <footer class="p-4 flex flex-col items-center justify-center bg-black bg-opacity-50">
+                <button class="flex flex-col items-center text-white mb-4">
+                    <div class="w-14 h-14 rounded-full bg-gray-700 flex items-center justify-center">
+                        <i class="fas fa-image text-2xl"></i>
+                    </div>
+                    <span class="text-sm mt-2">Upload QR</span>
+                </button>
+                <img src="https://asset.brandfetch.io/idqdo_t6p7/id8p9bsT8B.svg" alt="BHIM UPI" class="h-8">
+            </footer>
+        </div>
+    </div>
+    
+    <!-- Message Box -->
+    <div id="messageBox" class="message-box hidden">
+        <p id="messageText"></p>
+        <button id="closeMessageBtn" class="mt-4 px-4 py-2 bg-purple-600 text-white rounded">Close</button>
+    </div>
+
+    <script>
+        const closeScannerBtn = document.getElementById('closeScannerBtn');
+        const video = document.getElementById('video');
+        const canvasElement = document.getElementById('canvas');
+        const canvas = canvasElement.getContext('2d');
+        const messageBox = document.getElementById('messageBox');
+        const messageText = document.getElementById('messageText');
+        const closeMessageBtn = document.getElementById('closeMessageBtn');
+
+        let stream;
+        let animationFrameId;
+
+        // --- Navigation ---
+        closeScannerBtn.addEventListener('click', () => {
+            stopScanner();
+            window.location.href = 'index.html';
+        });
+        
+        closeMessageBtn.addEventListener('click', () => {
+             messageBox.classList.add('hidden');
+             // Restart scanner after closing message
+             startScanner();
+        });
+
+        function showMessage(message) {
+            messageText.textContent = message;
+            messageBox.classList.remove('hidden');
+            stopScanner();
+        }
+
+        // --- Scanner Logic ---
+        function startScanner() {
+            // If a scanner is already running, don't start a new one
+            if (animationFrameId) return;
+
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+                .then(function(s) {
+                    stream = s;
+                    video.srcObject = stream;
+                    video.setAttribute("playsinline", true);
+                    video.play();
+                    animationFrameId = requestAnimationFrame(tick);
+                })
+                .catch(function(err) {
+                    console.error("Error accessing camera: ", err);
+                    showMessage("Could not access the camera. Please ensure permissions are granted and you are on a secure (https) connection.");
+                });
+        }
+
+        function stopScanner() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+        }
+
+        function tick() {
+            if (video.readyState === video.HAVE_ENOUGH_DATA) {
+                canvasElement.height = video.videoHeight;
+                canvasElement.width = video.videoWidth;
+                canvas.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
+                const imageData = canvas.getImageData(0, 0, canvasElement.width, canvasElement.height);
+                const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                    inversionAttempts: "dontInvert",
+                });
+
+                if (code) {
+                    console.log("Found QR code", code.data);
+                    showMessage(`QR Code Detected: ${code.data}`);
+                    return; // Stop scanning once a code is found
+                }
+            }
+            animationFrameId = requestAnimationFrame(tick);
+        }
+        
+        // Start scanner automatically when the page loads
+        window.onload = startScanner;
+    </script>
+</body>
+</html>
